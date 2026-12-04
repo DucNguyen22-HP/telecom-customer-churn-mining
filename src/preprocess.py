@@ -4,7 +4,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
 TELCO_COLUMNS = (
@@ -98,6 +102,28 @@ def split_telco(cleaned: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         train.loc[:, output_columns].reset_index(drop=True),
         test.loc[:, output_columns].reset_index(drop=True),
     )
+
+
+def build_preprocessor(*, scale_numeric: bool = False) -> ColumnTransformer:
+    """Build an unfitted transformer for the 19 IBM Telco features."""
+    numeric_columns = ["tenure", "MonthlyCharges", "TotalCharges"]
+    categorical_columns = [
+        column for column in TELCO_COLUMNS
+        if column not in {"customerID", "Churn"} and column not in numeric_columns
+    ]
+
+    numeric_steps = [("imputer", SimpleImputer(strategy="median"))]
+    if scale_numeric:
+        numeric_steps.append(("scaler", StandardScaler()))
+
+    categorical_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("onehot", OneHotEncoder(handle_unknown="ignore")),
+    ])
+    return ColumnTransformer([
+        ("numeric", Pipeline(numeric_steps), numeric_columns),
+        ("categorical", categorical_pipeline, categorical_columns),
+    ])
 
 
 def main() -> None:

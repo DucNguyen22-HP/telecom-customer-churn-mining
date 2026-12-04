@@ -3,6 +3,7 @@ import sys
 
 import pandas as pd
 import pytest
+from scipy.sparse import issparse
 
 from src import preprocess
 from src.preprocess import audit_telco, clean_telco, read_telco
@@ -203,3 +204,41 @@ def test_cli_does_not_overwrite_input(raw_telco, tmp_path):
     assert "overwrite" in result.stderr
     assert source.read_bytes() == original
     assert not (tmp_path / "test.csv").exists()
+
+
+def test_transformer_uses_train_statistics_and_handles_unseen_category(raw_telco):
+    features = clean_telco(raw_telco).drop(columns=["customerID", "Churn"])
+    train = features.iloc[:3].assign(TotalCharges=[10.0, 30.0, float("nan")])
+    held_out = features.iloc[3:5].assign(
+        TotalCharges=[float("nan"), 10000.0],
+        Contract=["Unseen contract", "Month-to-month"],
+    )
+
+    transformer = preprocess.build_preprocessor()
+    assert not hasattr(transformer, "transformers_")
+    transformer.fit(train)
+    train_encoded = transformer.transform(train)
+    held_out_encoded = transformer.transform(held_out)
+    names = transformer.get_feature_names_out().tolist()
+
+    assert train_encoded.shape[1] == held_out_encoded.shape[1] == len(names)
+    assert held_out_encoded[0, names.index("numeric__TotalCharges")] == pytest.approx(20.0)
+    assert "categorical__Contract_Unseen contract" not in names
+    assert "categorical__SeniorCitizen_0" in names
+
+
+@pytest.mark.parametrize(
+    ("scale_numeric", "expected"), [(True, [-1.0, 1.0]), (False, [10.0, 30.0])]
+)
+def test_scaling_is_optional(raw_telco, scale_numeric, expected):
+    features = clean_telco(raw_telco).drop(columns=["customerID", "Churn"])
+    train = features.iloc[:2].assign(TotalCharges=[10.0, 30.0])
+
+    transformer = preprocess.build_preprocessor(scale_numeric=scale_numeric)
+    encoded = transformer.fit_transform(train)
+    total_charges = list(transformer.get_feature_names_out()).index("numeric__TotalCharges")
+    values = encoded[:, total_charges]
+    if issparse(values):
+        values = values.toarray().ravel()
+
+    assert list(values) == pytest.approx(expected)
