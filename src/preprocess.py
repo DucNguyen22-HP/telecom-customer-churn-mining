@@ -1,0 +1,110 @@
+import csv
+from pathlib import Path
+
+import pandas as pd
+
+
+TELCO_COLUMNS = (
+    "customerID", "gender", "SeniorCitizen", "Partner", "Dependents", "tenure",
+    "PhoneService", "MultipleLines", "InternetService", "OnlineSecurity",
+    "OnlineBackup", "DeviceProtection", "TechSupport", "StreamingTV",
+    "StreamingMovies", "Contract", "PaperlessBilling", "PaymentMethod",
+    "MonthlyCharges", "TotalCharges", "Churn",
+)
+CHURN_LABELS = {"No": 0, "Yes": 1}
+
+
+def read_telco(path: Path) -> pd.DataFrame:
+    """Read the original IBM Telco CSV and verify its schema."""
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        records = csv.reader(source)
+        header = next((record for record in records if record), [])
+        _validate_columns(header)
+        for record in records:
+            if record and len(record) != len(header):
+                raise ValueError(
+                    f"CSV line {records.line_num}: expected {len(header)} fields, "
+                    f"found {len(record)}"
+                )
+        source.seek(0)
+        return pd.read_csv(
+            source,
+            keep_default_na=False,
+            dtype={"customerID": "string", "TotalCharges": "string"},
+        )
+
+
+def audit_telco(raw: pd.DataFrame) -> dict:
+    """Summarize the input without changing its values."""
+    _validate_columns(raw.columns)
+    customer_ids = raw["customerID"].astype("string").str.strip()
+    valid_ids = customer_ids[~_missing_values(customer_ids)]
+    return {
+        "rows": len(raw),
+        "columns": len(raw.columns),
+        "dtypes": raw.dtypes.astype(str).to_dict(),
+        "missing_by_column": raw.apply(_missing_values).sum().to_dict(),
+        "duplicate_rows": int(raw.duplicated().sum()),
+        "duplicate_customer_ids": int(valid_ids.duplicated().sum()),
+        "churn_counts": raw["Churn"].value_counts(dropna=False).to_dict(),
+    }
+
+
+def clean_telco(raw: pd.DataFrame) -> pd.DataFrame:
+    """Normalize IDs, numeric columns and the label, retaining unfilled charges."""
+    _validate_columns(raw.columns)
+    cleaned = raw.drop_duplicates(ignore_index=True)
+
+    customer_ids = cleaned["customerID"].astype("string").str.strip()
+    if _missing_values(customer_ids).any():
+        raise ValueError("customerID contains missing or blank values")
+    if customer_ids.duplicated().any():
+        raise ValueError("customerID is shared by different rows")
+    cleaned["customerID"] = customer_ids
+
+    labels = cleaned["Churn"]
+    invalid_labels = labels[~labels.isin(CHURN_LABELS)]
+    if not invalid_labels.empty:
+        raise ValueError(
+            f"Churn must be Yes or No. Invalid values: {invalid_labels.unique().tolist()}"
+        )
+    cleaned["Churn"] = labels.map(CHURN_LABELS).astype("int64")
+
+    for column in ("tenure", "SeniorCitizen"):
+        numeric = _numeric_values(cleaned[column])
+        if numeric.mod(1).ne(0).any():
+            raise ValueError(f"{column} must contain whole numbers")
+        cleaned[column] = numeric.astype("int64")
+
+    cleaned["MonthlyCharges"] = _numeric_values(cleaned["MonthlyCharges"]).astype("float64")
+    cleaned["TotalCharges"] = _numeric_values(
+        cleaned["TotalCharges"], allow_missing=True
+    ).astype("float64")
+    return cleaned
+
+
+def _validate_columns(columns) -> None:
+    missing = [column for column in TELCO_COLUMNS if column not in columns]
+    unexpected = [column for column in columns if column not in TELCO_COLUMNS]
+    if missing or unexpected:
+        raise ValueError(f"Invalid IBM Telco columns. Missing: {missing}. Unexpected: {unexpected}")
+    if tuple(columns) != TELCO_COLUMNS:
+        raise ValueError("IBM Telco columns must appear once and in the original header order")
+
+
+def _missing_values(values: pd.Series) -> pd.Series:
+    blank = values.astype("string").str.strip().eq("").fillna(False)
+    return values.isna() | blank
+
+
+def _numeric_values(values: pd.Series, *, allow_missing: bool = False) -> pd.Series:
+    missing = _missing_values(values)
+    if not allow_missing and missing.any():
+        raise ValueError(f"{values.name} contains missing or blank values")
+    try:
+        numeric = pd.to_numeric(values.mask(missing))
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{values.name} contains invalid numeric values: {error}") from error
+    if numeric.isin([float("inf"), float("-inf")]).any():
+        raise ValueError(f"{values.name} must contain finite values")
+    return numeric
