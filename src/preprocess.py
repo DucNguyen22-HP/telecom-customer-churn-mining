@@ -2,6 +2,7 @@ import csv
 from pathlib import Path
 
 import pandas as pd
+from sklearn.model_selection import train_test_split
 
 
 TELCO_COLUMNS = (
@@ -81,6 +82,20 @@ def clean_telco(raw: pd.DataFrame) -> pd.DataFrame:
         cleaned["TotalCharges"], allow_missing=True
     ).astype("float64")
     return cleaned
+
+
+def split_telco(cleaned: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split the cleaned data by churn and remove the customer identifier."""
+    ordered = cleaned.sort_values("customerID")
+    train, test = train_test_split(
+        ordered, test_size=0.20, random_state=42, stratify=ordered["Churn"]
+    )
+    feature_columns = cleaned.columns.drop(["customerID", "Churn"]).tolist()
+    output_columns = [*feature_columns, "Churn"]
+    return (
+        train.loc[:, output_columns].reset_index(drop=True),
+        test.loc[:, output_columns].reset_index(drop=True),
+    )
 
 
 def _validate_columns(columns) -> None:

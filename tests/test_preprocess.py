@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 
+from src import preprocess
 from src.preprocess import audit_telco, clean_telco, read_telco
 
 
@@ -117,3 +118,19 @@ def test_reject_wrong_schema_or_label(raw_telco, tmp_path):
         raw_telco.loc[0, "Churn"] = label
         with pytest.raises(ValueError, match="Churn"):
             clean_telco(raw_telco)
+
+
+def test_split_is_stratified_deterministic_and_disjoint(raw_telco):
+    cleaned = clean_telco(raw_telco)
+    train, test = preprocess.split_telco(cleaned)
+    reversed_train, reversed_test = preprocess.split_telco(clean_telco(raw_telco.iloc[::-1]))
+
+    assert (len(train), len(test)) == (8, 2)
+    assert (train.Churn.sum(), test.Churn.sum()) == (4, 1)
+    assert set(train.tenure).isdisjoint(test.tenure)
+    pd.testing.assert_frame_equal(train, reversed_train)
+    pd.testing.assert_frame_equal(test, reversed_test)
+    for frame in (train, test):
+        assert "customerID" not in frame.columns
+        assert frame.columns[-1] == "Churn"
+        assert frame.index.equals(pd.RangeIndex(len(frame)))
