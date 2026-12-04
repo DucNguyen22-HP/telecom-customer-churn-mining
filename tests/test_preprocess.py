@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pandas as pd
 import pytest
 
@@ -134,3 +137,69 @@ def test_split_is_stratified_deterministic_and_disjoint(raw_telco):
         assert "customerID" not in frame.columns
         assert frame.columns[-1] == "Churn"
         assert frame.index.equals(pd.RangeIndex(len(frame)))
+
+
+def test_cli_writes_only_train_and_test(raw_telco, tmp_path):
+    source = tmp_path / "input.csv"
+    output_dir = tmp_path / "processed"
+    raw_telco.loc[0, "TotalCharges"] = "  "
+    raw_telco.to_csv(source, index=False)
+    original = source.read_bytes()
+    command = [
+        sys.executable, "-m", "src.preprocess",
+        "--input", str(source), "--output-dir", str(output_dir),
+    ]
+
+    result = subprocess.run(command, capture_output=True, text=True, check=True)
+
+    assert result.returncode == 0
+    assert "train.csv: 8 rows, 4 churn" in result.stdout
+    assert "test.csv: 2 rows, 1 churn" in result.stdout
+    assert {path.name for path in output_dir.iterdir()} == {"train.csv", "test.csv"}
+    expected_train, expected_test = preprocess.split_telco(clean_telco(read_telco(source)))
+    for name, expected in (("train.csv", expected_train), ("test.csv", expected_test)):
+        pd.testing.assert_frame_equal(pd.read_csv(output_dir / name), expected)
+    assert source.read_bytes() == original
+
+    first_run = {path.name: path.read_bytes() for path in output_dir.iterdir()}
+    subprocess.run(command, capture_output=True, text=True, check=True)
+    assert {path.name: path.read_bytes() for path in output_dir.iterdir()} == first_run
+    assert source.read_bytes() == original
+
+
+def test_cli_validates_before_creating_output(raw_telco, tmp_path):
+    source = tmp_path / "input.csv"
+    output_dir = tmp_path / "processed"
+    raw_telco.loc[0, "Churn"] = "Maybe"
+    raw_telco.to_csv(source, index=False)
+
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "src.preprocess",
+            "--input", str(source), "--output-dir", str(output_dir),
+        ],
+        capture_output=True, text=True,
+    )
+
+    assert result.returncode != 0
+    assert "Churn" in result.stderr
+    assert not output_dir.exists()
+
+
+def test_cli_does_not_overwrite_input(raw_telco, tmp_path):
+    source = tmp_path / "train.csv"
+    raw_telco.to_csv(source, index=False)
+    original = source.read_bytes()
+
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "src.preprocess",
+            "--input", str(source), "--output-dir", str(tmp_path),
+        ],
+        capture_output=True, text=True,
+    )
+
+    assert result.returncode != 0
+    assert "overwrite" in result.stderr
+    assert source.read_bytes() == original
+    assert not (tmp_path / "test.csv").exists()

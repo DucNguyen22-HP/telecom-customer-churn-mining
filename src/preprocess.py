@@ -1,5 +1,7 @@
+import argparse
 import csv
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
@@ -98,6 +100,40 @@ def split_telco(cleaned: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     )
 
 
+def main() -> None:
+    """Create the fixed train and test CSVs from the original IBM file."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--input", type=Path, required=True, help="Original IBM Telco CSV")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Directory for both splits")
+    args = parser.parse_args()
+
+    try:
+        train, test = split_telco(clean_telco(read_telco(args.input)))
+        outputs = {
+            args.output_dir / "train.csv": train,
+            args.output_dir / "test.csv": test,
+        }
+        input_path = args.input.resolve()
+        for path in outputs:
+            if path.resolve() == input_path:
+                raise ValueError(f"Output would overwrite the input CSV: {path}")
+            if path.is_dir():
+                raise ValueError(f"Output CSV path is a directory: {path}")
+
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=args.output_dir) as staging_dir:
+            staging = Path(staging_dir)
+            for path, frame in outputs.items():
+                frame.to_csv(staging / path.name, index=False)
+            for path in outputs:
+                (staging / path.name).replace(path)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    for path, frame in outputs.items():
+        print(f"{path.name}: {len(frame)} rows, {int(frame['Churn'].sum())} churn")
+
+
 def _validate_columns(columns) -> None:
     missing = [column for column in TELCO_COLUMNS if column not in columns]
     unexpected = [column for column in columns if column not in TELCO_COLUMNS]
@@ -123,3 +159,7 @@ def _numeric_values(values: pd.Series, *, allow_missing: bool = False) -> pd.Ser
     if numeric.isin([float("inf"), float("-inf")]).any():
         raise ValueError(f"{values.name} must contain finite values")
     return numeric
+
+
+if __name__ == "__main__":
+    main()
