@@ -11,6 +11,7 @@ __pycache__/
 
 # Jupyter Notebook
 .ipynb_checkpoints/
+*.executed.ipynb
 
 # Data & large artifacts (keep folder structure via .gitkeep)
 data/raw/*.csv
