@@ -4,6 +4,17 @@ Dự án Data Mining về dự đoán và phân tích nguy cơ khách hàng vi�
 
 ## Chuẩn bị dữ liệu IBM Telco
 
+**Cả nhóm dùng chung hai tệp CSV dưới đây.** Khi tải riêng, lưu cả hai tệp vào `data/processed/` trong repo. Nếu đã checkout nhánh `CuongLe`, hai tệp nằm sẵn ở thư mục này.
+
+| Tệp tải | Số khách hàng | Ca churn | Mục đích |
+|---|---:|---:|---|
+| [train.csv](https://raw.githubusercontent.com/DucNguyen22-HP/telecom-customer-churn-mining/397bee9483eb08682ae256203b2bb8720a6ad384/data/processed/train.csv) | 5.634 | 1.495 | Huấn luyện, kiểm định chéo và chọn cấu hình |
+| [test.csv](https://raw.githubusercontent.com/DucNguyen22-HP/telecom-customer-churn-mining/397bee9483eb08682ae256203b2bb8720a6ad384/data/processed/test.csv) | 1.409 | 374 | Đánh giá cuối sau khi chốt mô hình |
+
+Hai link tải trỏ đến cùng commit dữ liệu `397bee9` để mọi thành viên dùng đúng phiên bản đã chốt.
+
+### Tái tạo từ dữ liệu gốc
+
 Tải [CSV gốc từ IBM](https://raw.githubusercontent.com/IBM/telco-customer-churn-on-icp4d/master/data/Telco-Customer-Churn.csv) và lưu thành `data/raw/Telco-Customer-Churn.csv`. Từ thư mục gốc của repo, tạo môi trường ảo và chạy lệnh sau trong PowerShell.
 
 ```powershell
