@@ -1,0 +1,37 @@
+bien,gia_tri,so_khach,so_roi_di,ty_le_churn_%
+Contract,Month-to-month,3095,1326,42.84
+Contract,One year,1178,130,11.04
+Contract,Two year,1361,39,2.87
+InternetService,Fiber optic,2493,1037,41.6
+InternetService,DSL,1934,368,19.03
+InternetService,No,1207,90,7.46
+PaymentMethod,Electronic check,1877,855,45.55
+PaymentMethod,Mailed check,1296,250,19.29
+PaymentMethod,Bank transfer (automatic),1246,200,16.05
+PaymentMethod,Credit card (automatic),1215,190,15.64
+senior_label,Có,908,381,41.96
+senior_label,Không,4726,1114,23.57
+Partner,No,2936,968,32.97
+Partner,Yes,2698,527,19.53
+Dependents,No,3924,1222,31.14
+Dependents,Yes,1710,273,15.96
+PaperlessBilling,Yes,3365,1128,33.52
+PaperlessBilling,No,2269,367,16.17
+gender,Female,2772,755,27.24
+gender,Male,2862,740,25.86
+TechSupport,No,2786,1163,41.74
+TechSupport,Yes,1641,242,14.75
+TechSupport,No internet service,1207,90,7.46
+OnlineSecurity,No,2816,1167,41.44
+OnlineSecurity,Yes,1611,238,14.77
+OnlineSecurity,No internet service,1207,90,7.46
+MultipleLines,Yes,2375,683,28.76
+MultipleLines,No phone service,529,134,25.33
+MultipleLines,No,2730,678,24.84
+StreamingTV,No,2230,740,33.18
+StreamingTV,Yes,2197,665,30.27
+StreamingTV,No internet service,1207,90,7.46
+tenure_group,0-12 tháng,1756,832,47.38
+tenure_group,13-24 tháng,810,234,28.89
+tenure_group,25-48 tháng,1272,261,20.52
+tenure_group,49-72 tháng,1796,168,9.35
