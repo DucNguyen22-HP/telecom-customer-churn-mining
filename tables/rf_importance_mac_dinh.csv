@@ -1,0 +1,47 @@
+dac_trung,importance,hang
+categorical__Contract_Month-to-month,0.18080948618457765,1
+numeric__tenure,0.1585459563587633,2
+numeric__TotalCharges,0.11275301061545351,3
+categorical__OnlineSecurity_No,0.07528707936670932,4
+numeric__MonthlyCharges,0.07128880977671753,5
+categorical__TechSupport_No,0.06529300399120436,6
+categorical__InternetService_Fiber optic,0.06416347664568146,7
+categorical__PaymentMethod_Electronic check,0.03869651038105408,8
+categorical__Contract_Two year,0.028186021752194198,9
+categorical__InternetService_DSL,0.020563600720008384,10
+categorical__Contract_One year,0.013139196002310276,11
+categorical__OnlineBackup_No,0.012773429969778942,12
+categorical__MultipleLines_No,0.008541490070493499,13
+categorical__PaperlessBilling_Yes,0.008503273511262604,14
+categorical__TechSupport_Yes,0.00831067903177627,15
+categorical__PaperlessBilling_No,0.008270564324742448,16
+categorical__DeviceProtection_No,0.008230276909491832,17
+categorical__MultipleLines_Yes,0.008042020921707544,18
+categorical__gender_Female,0.007034739544549924,19
+categorical__OnlineSecurity_Yes,0.0067517180171190825,20
+categorical__gender_Male,0.006677085481564917,21
+categorical__StreamingTV_Yes,0.005507685358323152,22
+categorical__StreamingMovies_No,0.005389427960310345,23
+categorical__StreamingTV_No,0.005261147699511955,24
+categorical__StreamingMovies_Yes,0.005208126103592808,25
+categorical__OnlineBackup_Yes,0.004657187711218135,26
+categorical__Partner_Yes,0.004638364626398137,27
+categorical__Partner_No,0.004412106363551035,28
+categorical__SeniorCitizen_0,0.004346666253084153,29
+categorical__SeniorCitizen_1,0.004291316045813532,30
+categorical__OnlineBackup_No internet service,0.0038118247761995726,31
+categorical__OnlineSecurity_No internet service,0.0035558333365770913,32
+categorical__TechSupport_No internet service,0.003409825210575901,33
+categorical__DeviceProtection_No internet service,0.0033905204873355423,34
+categorical__PaymentMethod_Mailed check,0.0032623075433439457,35
+categorical__Dependents_No,0.003121219785934675,36
+categorical__StreamingTV_No internet service,0.003115742936117904,37
+categorical__PaymentMethod_Bank transfer (automatic),0.002931042682861395,38
+categorical__Dependents_Yes,0.0029164334159932285,39
+categorical__InternetService_No,0.0028597637332856635,40
+categorical__DeviceProtection_Yes,0.0026892761839038743,41
+categorical__PaymentMethod_Credit card (automatic),0.002280040901463878,42
+categorical__PhoneService_No,0.001985954834720852,43
+categorical__StreamingMovies_No internet service,0.001775308579018707,44
+categorical__PhoneService_Yes,0.0017750301067742914,45
+categorical__MultipleLines_No phone service,0.0015464177869292325,46
