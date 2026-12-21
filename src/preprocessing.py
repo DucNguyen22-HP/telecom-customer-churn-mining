@@ -5,7 +5,8 @@ import pandas as pd
 
 # Shared project constants and paths
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-RAW_DATA_PATH = PROJECT_ROOT / "data" / "raw" / "telco_customer_churn.csv"
+RAW_DATA_PATH = PROJECT_ROOT / "data" / "raw" / "Telco-Customer-Churn.csv"
+ALT_RAW_DATA_PATH = PROJECT_ROOT / "data" / "raw" / "telco_customer_churn.csv"
 PROCESSED_DATA_PATH = PROJECT_ROOT / "data" / "processed" / "telco_clean.csv"
 MODELS_DIR = PROJECT_ROOT / "models"
 FIGURES_DIR = PROJECT_ROOT / "reports" / "figures"
@@ -51,6 +52,8 @@ def load_raw_data(path: Path = RAW_DATA_PATH) -> pd.DataFrame:
     Returns:
         Raw DataFrame loaded from CSV.
     """
+    if not path.exists() and path == RAW_DATA_PATH and ALT_RAW_DATA_PATH.exists():
+        path = ALT_RAW_DATA_PATH
     return pd.read_csv(path)
 
 
