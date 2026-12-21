@@ -64,7 +64,7 @@ class FoldWeightedXGBClassifier(ClassifierMixin, BaseEstimator):
         reg_alpha: float = 0.0,
         reg_lambda: float = 1.0,
         random_state: int = 42,
-        n_jobs: int = -1,
+        n_jobs: int = 2,
     ) -> None:
         self.auto_scale_pos_weight = auto_scale_pos_weight
         self.n_estimators = n_estimators
@@ -198,7 +198,8 @@ def build_xgboost_pipeline(
             scale_pos_weight=spw,
             eval_metric="logloss",
             random_state=random_state,
-            n_jobs=-1,
+            # Dùng 2 luồng để tránh nghẽn đồng bộ OpenMP trên bảng dữ liệu cỡ ~5.000 dòng
+            n_jobs=2,
             **{k: v for k, v in validated_params.items() if k != "n_estimators"},
         )
 
