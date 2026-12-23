@@ -1,0 +1,2 @@
+mo_hinh,che_do_can_bang,best_params,pr_auc,pr_auc_std,roc_auc,f1,recall,precision,ly_do
+Random Forest,none,"{'model__n_estimators': 400, 'model__min_samples_split': 5, 'model__min_samples_leaf': 16, 'model__max_features': 0.3, 'model__max_depth': 12}",0.6605425907784208,0.041191898385096376,0.8471057766718397,0.5748830869893364,0.5043478260869565,0.6695817011593053,"Hai cấu hình chênh nhau 0.0003 PR-AUC, nằm trong phạm vi độ lệch chuẩn (0.0412 / 0.0418) nên chọn cấu hình đơn giản hơn: none."
