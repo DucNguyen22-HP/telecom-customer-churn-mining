@@ -9,6 +9,7 @@ probability), and provides mathematical additivity verification.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ import numpy as np
 import pandas as pd
 import shap
 from scipy import sparse
+from scipy.stats import chi2_contingency
 from sklearn.base import BaseEstimator
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
@@ -223,9 +225,11 @@ def compute_shap_values(
 
     if is_linear:
         if linear_perturbation == "correlation_dependent":
-            explainer = shap.LinearExplainer(
-                model, X_bg_trans, feature_perturbation="correlation_dependent"
-            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FutureWarning)
+                explainer = shap.LinearExplainer(
+                    model, X_bg_trans, feature_perturbation="correlation_dependent"
+                )
             explanation = explainer(X_exp_trans)
         elif linear_perturbation == "interventional":
             masker = shap.maskers.Independent(X_bg_trans, max_samples=len(X_bg_trans))
@@ -594,6 +598,10 @@ def profile_segments(
             row["monthly_revenue_at_risk"] = float(
                 sub.loc[sub["_churn"] == 1, "MonthlyCharges"].sum()
             )
+            if y_proba is not None:
+                exp_loss = sub["_proba"] * sub["MonthlyCharges"]
+                row["expected_monthly_revenue_loss"] = float(exp_loss.sum())
+                row["mean_expected_loss_per_customer"] = float(exp_loss.mean())
         if "Contract" in sub.columns:
             row["pct_month_to_month"] = float((sub["Contract"] == "Month-to-month").mean())
         if "InternetService" in sub.columns:
@@ -606,6 +614,81 @@ def profile_segments(
             row["pct_no_online_security"] = float((sub["OnlineSecurity"] == "No").mean())
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+def evaluate_segment_separation(
+    segments: pd.Series,
+    y_true: pd.Series | np.ndarray,
+) -> dict[str, float | int | bool]:
+    """Run a Chi-square test of independence across risk segments vs. actual Churn."""
+    ct = pd.crosstab(pd.Series(np.asarray(segments), name="segment"), np.asarray(y_true, dtype=int))
+    if ct.shape[0] < 2 or ct.shape[1] < 2:
+        return {"chi2": 0.0, "dof": 0, "p_value": 1.0, "significant": False}
+    chi2, p_val, dof, _ = chi2_contingency(ct)
+    return {
+        "chi2": float(chi2),
+        "dof": int(dof),
+        "p_value": float(p_val),
+        "significant": bool(p_val < 0.05),
+    }
+
+
+def build_risk_value_matrix(
+    df: pd.DataFrame,
+    segments: pd.Series,
+    y_true: pd.Series | np.ndarray,
+    y_proba: np.ndarray,
+    *,
+    value_threshold: float | None = None,
+) -> pd.DataFrame:
+    """Build a 2D Risk x Customer Value matrix ranked by expected monthly revenue loss.
+
+    Combines predicted churn risk (Low / Medium / High) with MonthlyCharges tier
+    (Standard vs High Value, split at median MonthlyCharges by default) so retention
+    budgets prioritize customers with the highest expected monthly revenue at risk
+    (P(Churn) * MonthlyCharges).
+    """
+    if "MonthlyCharges" not in df.columns:
+        raise ValueError("df must contain 'MonthlyCharges' to build Risk x Value matrix.")
+
+    work = df.copy()
+    work["_segment"] = np.asarray(segments)
+    work["_churn"] = np.asarray(y_true, dtype=int)
+    work["_proba"] = np.asarray(y_proba, dtype=float)
+    work["_expected_loss"] = work["_proba"] * work["MonthlyCharges"]
+
+    cutoff = float(work["MonthlyCharges"].median()) if value_threshold is None else float(value_threshold)
+    work["_value_tier"] = np.where(work["MonthlyCharges"] >= cutoff, "High Value", "Standard Value")
+
+    total_n = len(work)
+    total_exp_loss = float(work["_expected_loss"].sum())
+    rows = []
+    for seg in RISK_LABELS:
+        for val_tier in ("High Value", "Standard Value"):
+            sub = work[(work["_segment"] == seg) & (work["_value_tier"] == val_tier)]
+            if sub.empty:
+                continue
+            exp_loss_sum = float(sub["_expected_loss"].sum())
+            rows.append(
+                {
+                    "risk_segment": seg,
+                    "value_tier": val_tier,
+                    "value_cutoff_usd": cutoff,
+                    "n_customers": int(len(sub)),
+                    "customer_share": float(len(sub) / total_n),
+                    "actual_churn_rate": float(sub["_churn"].mean()),
+                    "mean_pred_proba": float(sub["_proba"].mean()),
+                    "mean_monthly_charges": float(sub["MonthlyCharges"].mean()),
+                    "expected_monthly_loss": exp_loss_sum,
+                    "expected_loss_share": float(exp_loss_sum / total_exp_loss) if total_exp_loss > 0 else 0.0,
+                    "mean_expected_loss_per_customer": float(sub["_expected_loss"].mean()),
+                }
+            )
+    return (
+        pd.DataFrame(rows)
+        .sort_values("mean_expected_loss_per_customer", ascending=False)
+        .reset_index(drop=True)
+    )
 
 
 def _summarize_empirical_drivers(rec: pd.Series) -> str:
@@ -779,9 +862,9 @@ def plot_shap_dependence(
         ax.scatter(x_vals, shap_vals, alpha=0.55, s=18, color="#1f77b4", edgecolors="none")
         ax.axhline(0.0, color="gray", linestyle="--", linewidth=1.0, alpha=0.7)
 
-    ax.set_title(title or f"SHAP Dependence Plot: {feature_name}")
+    ax.set_title(title or f"SHAP Dependence Plot: {feature_name}", pad=10)
     ax.set_xlabel(f"{feature_name} (original scale)")
-    ax.set_ylabel(f"SHAP value for {feature_name} ({output_unit})")
+    ax.set_ylabel(f"SHAP value ({output_unit})")
     ax.grid(True, alpha=0.25)
     fig.tight_layout()
     _maybe_save_figure(fig, save_path)

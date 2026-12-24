@@ -29,6 +29,7 @@ from src.evaluation import (
     evaluate_subgroups,
     find_optimal_threshold,
     get_oof_proba,
+    holm_bonferroni_adjust,
     load_split_data,
     load_train_split,
     plot_calibration_curve,
@@ -149,15 +150,27 @@ def test_fine_threshold_search_and_cost_sensitive_strategies():
     thr_f2 = find_optimal_threshold(y_true, y_proba, strategy="max_fbeta", beta=2.0)
     thr_rec = find_optimal_threshold(y_true, y_proba, strategy="min_recall", min_recall=0.95)
     thr_profit = find_optimal_threshold(
-        y_true, y_proba, strategy="max_expected_profit", value_tp=200.0, cost_contact=25.0
+        y_true,
+        y_proba,
+        strategy="max_expected_profit",
+        value_tp=300.0,
+        save_rate=0.30,
+        cost_contact=25.0,
     )
     assert 0.31 <= thr_f1 <= 0.34
     assert 0.31 <= thr_f2 <= 0.34
     assert 0.31 <= thr_rec <= 0.34
     assert 0.31 <= thr_profit <= 0.34
 
+    with pytest.raises(ValueError, match="save_rate"):
+        find_optimal_threshold(y_true, y_proba, strategy="max_expected_profit", save_rate=0.0)
     with pytest.raises(ValueError, match="Unknown threshold strategy"):
         find_optimal_threshold(y_true, y_proba, strategy="invalid")
+
+    # Holm-Bonferroni multiple-testing correction: [0.01, 0.04, 0.03] -> [0.03, 0.06, 0.06]
+    adj = holm_bonferroni_adjust([0.01, 0.04, 0.03])
+    np.testing.assert_allclose(adj, [0.03, 0.06, 0.06], atol=1e-9)
+    assert len(holm_bonferroni_adjust([])) == 0
 
 
 def test_calibration_summary_and_calibrate_pipeline(synthetic_telco):
@@ -308,8 +321,11 @@ def test_load_shared_telco_splits_and_schema_guard(tmp_path):
 def test_build_final_team_pipelines_structure():
     pipes = build_final_team_pipelines()
     assert list(pipes.keys()) == ["logistic_regression", "decision_tree", "random_forest", "xgboost"]
-    pipes_w = build_final_team_pipelines(include_xgb_weighted=True)
+    pipes_w = build_final_team_pipelines(
+        include_xgb_weighted=True, y_train=np.array([0, 0, 0, 1])
+    )
     assert "xgboost_class_weight" in pipes_w
+    assert pytest.approx(pipes_w["xgboost_class_weight"].named_steps["model"].scale_pos_weight) == 3.0
     assert pipes["random_forest"].named_steps["model"].n_estimators == 400
     assert pipes["xgboost"].named_steps["model"].n_estimators == 500
     assert pipes["xgboost"].named_steps["model"].max_depth == 2

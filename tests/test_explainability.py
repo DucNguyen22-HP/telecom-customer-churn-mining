@@ -26,10 +26,12 @@ from src.explainability import (
     aggregate_shap_by_original_feature,
     assign_risk_segment,
     build_retention_strategy,
+    build_risk_value_matrix,
     check_shap_additivity,
     clean_feature_name,
     compare_shap_and_importance,
     compute_shap_values,
+    evaluate_segment_separation,
     get_display_data,
     get_shap_output_unit,
     get_transformed_data,
@@ -205,6 +207,20 @@ def test_threshold_and_quantile_risk_segmentation_and_dynamic_strategy(synthetic
     assert pytest.approx(counts["High"] / len(X_val), abs=0.05) == 0.20
 
     prof = profile_segments(X_val, seg_q, y_val, y_proba=inflated_proba)
+    assert {"expected_monthly_revenue_loss", "mean_expected_loss_per_customer"}.issubset(prof.columns)
+    assert (prof["expected_monthly_revenue_loss"] >= 0.0).all()
+
+    chi_res = evaluate_segment_separation(seg_q, y_val)
+    assert {"chi2", "dof", "p_value", "significant"}.issubset(chi_res)
+    assert 0.0 <= chi_res["p_value"] <= 1.0
+
+    rv_matrix = build_risk_value_matrix(X_val, seg_q, y_val, inflated_proba)
+    assert {"risk_segment", "value_tier", "expected_monthly_loss", "mean_expected_loss_per_customer"}.issubset(
+        rv_matrix.columns
+    )
+    assert rv_matrix["mean_expected_loss_per_customer"].is_monotonic_decreasing
+    assert pytest.approx(rv_matrix["expected_loss_share"].sum(), abs=1e-6) == 1.0
+
     strat = build_retention_strategy(prof)
     # Dynamic key_drivers must contain observed numeric stats rather than static boilerplate
     assert "tenure TB" in strat.iloc[0]["key_drivers"]

@@ -7,6 +7,8 @@ and SearchCV wrappers (unwrapping best_estimator_ cleanly).
 
 from __future__ import annotations
 
+import ast
+import json
 from pathlib import Path
 from typing import Any
 
@@ -84,37 +86,70 @@ FINAL_XGB_PARAMS: dict[str, Any] = {
 }
 
 
-def build_final_team_pipelines(*, include_xgb_weighted: bool = False) -> dict[str, Pipeline]:
+def _load_rf_params_if_available() -> dict[str, Any]:
+    """Load TV3's final RF hyperparameters from tables/rf_cau_hinh_cuoi.csv when present."""
+    params = dict(FINAL_RF_PARAMS)
+    rf_csv = PROJECT_ROOT / "tables" / "rf_cau_hinh_cuoi.csv"
+    if rf_csv.exists():
+        try:
+            df = pd.read_csv(rf_csv)
+            raw = ast.literal_eval(str(df.iloc[0]["best_params"]))
+            for k, v in raw.items():
+                clean_k = k.removeprefix("model__")
+                params[clean_k] = v
+        except Exception:
+            pass
+    return params
+
+
+def _load_xgb_params_if_available() -> dict[str, Any]:
+    """Load TV4's final XGBoost hyperparameters from reports/results/xgboost_best_params.json when present."""
+    params = dict(FINAL_XGB_PARAMS)
+    xgb_json = RESULTS_DIR / "xgboost_best_params.json"
+    if xgb_json.exists():
+        try:
+            payload = json.loads(xgb_json.read_text(encoding="utf-8"))
+            best_p = payload.get("overall_best", {}).get("params", {})
+            params.update(best_p)
+        except Exception:
+            pass
+    return params
+
+
+def build_final_team_pipelines(
+    *,
+    include_xgb_weighted: bool = False,
+    y_train: pd.Series | np.ndarray | None = None,
+) -> dict[str, Pipeline]:
     """Build unfitted pipelines matching the locked final configs of TV2, TV3, and TV4.
 
-    All four models share src.preprocess.build_preprocessor() and data/processed/train.csv:
-      - logistic_regression (TV2 — Package E baseline)
-      - decision_tree       (TV2 — Package E baseline)
-      - random_forest       (TV3 — Package F tuned, strategy='none')
-      - xgboost             (TV4 — Package G tuned, strategy='none')
-
-    Args:
-        include_xgb_weighted: If True, also include TV4's tuned class-weighted XGBoost
-            variant for probability calibration comparison.
-
-    Returns:
-        Mapping of model_name -> unfitted scikit-learn Pipeline.
+    Automatically reads TV3's tables/rf_cau_hinh_cuoi.csv and TV4's
+    reports/results/xgboost_best_params.json when present on disk, falling back to
+    the locked constants from origin/Huy and origin/dat.
     """
     baselines = build_baseline_pipelines()
+    rf_params = _load_rf_params_if_available()
+    xgb_params = _load_xgb_params_if_available()
+
     pipelines: dict[str, Pipeline] = {
         "logistic_regression": baselines["logistic_regression"],
         "decision_tree": baselines["decision_tree"],
         "random_forest": Pipeline([
             ("preprocessor", build_preprocessor(scale_numeric=False)),
-            ("model", RandomForestClassifier(**FINAL_RF_PARAMS)),
+            ("model", RandomForestClassifier(**rf_params)),
         ]),
         "xgboost": Pipeline([
             ("preprocessor", build_preprocessor(scale_numeric=False)),
-            ("model", XGBClassifier(**FINAL_XGB_PARAMS)),
+            ("model", XGBClassifier(**xgb_params)),
         ]),
     }
     if include_xgb_weighted:
-        weighted_params = {**FINAL_XGB_PARAMS, "scale_pos_weight": 4139.0 / 1495.0}
+        if y_train is not None:
+            y_arr = np.asarray(y_train, dtype=int)
+            spw = float(np.sum(y_arr == 0) / max(int(np.sum(y_arr == 1)), 1))
+        else:
+            spw = 4139.0 / 1495.0
+        weighted_params = {**xgb_params, "scale_pos_weight": spw}
         pipelines["xgboost_class_weight"] = Pipeline([
             ("preprocessor", build_preprocessor(scale_numeric=False)),
             ("model", XGBClassifier(**weighted_params)),
@@ -460,26 +495,21 @@ def threshold_table(
     y_proba: np.ndarray | pd.Series,
     thresholds: np.ndarray | list[float] | None = None,
     *,
-    value_tp: float = 200.0,
+    value_tp: float = 300.0,
+    save_rate: float = 0.30,
     cost_contact: float = 25.0,
 ) -> pd.DataFrame:
     """Evaluate classification metrics, alert volume, and expected net benefit across thresholds.
 
-    Expected net benefit per flagged campaign:
-        net_benefit = tp * (value_tp - cost_contact) - fp * cost_contact
-    where value_tp is the expected retained value of a saved churner and cost_contact
-    is the outreach/offer cost per flagged customer.
-
-    Args:
-        y_true: Ground-truth binary labels.
-        y_proba: Predicted positive-class probabilities.
-        thresholds: Candidate thresholds; defaults to 0.10..0.90 step 0.05 (17 display points).
-        value_tp: Expected retained revenue/value per correctly captured churner ($).
-        cost_contact: Intervention cost per flagged customer ($).
-
-    Returns:
-        DataFrame summarizing metrics and expected net benefit per threshold.
+    Expected net benefit accounting for realistic retention campaign success rate:
+        net_benefit = tp * (save_rate * value_tp - cost_contact) - fp * cost_contact
+    where value_tp is retained customer value if saved ($), save_rate is the probability
+    an intervention succeeds in retaining a true churner in (0, 1], and cost_contact is
+    outreach/offer cost per flagged customer ($).
     """
+    if not (0.0 < save_rate <= 1.0):
+        raise ValueError(f"save_rate must be in (0, 1], got {save_rate}")
+    effective_value_tp = value_tp * save_rate
     y_true_arr, y_proba_arr = _validate_binary_inputs(y_true, y_proba)
     if thresholds is None:
         thresholds_arr = DEFAULT_DISPLAY_THRESHOLDS
@@ -532,7 +562,9 @@ def threshold_table(
                 "tn": tn,
                 "n_flagged": n_flagged,
                 "flagged_rate": float(n_flagged / n_total),
-                "expected_net_benefit": float(tp * (value_tp - cost_contact) - fp * cost_contact),
+                "expected_net_benefit": float(
+                    tp * (effective_value_tp - cost_contact) - fp * cost_contact
+                ),
             }
         )
     return pd.DataFrame(rows)
@@ -546,26 +578,14 @@ def find_optimal_threshold(
     thresholds: np.ndarray | list[float] | None = None,
     *,
     beta: float = 2.0,
-    value_tp: float = 200.0,
+    value_tp: float = 300.0,
+    save_rate: float = 0.30,
     cost_contact: float = 25.0,
 ) -> float:
     """Select an optimal probability threshold on a fine grid (default step=0.01).
 
     Important: Always pass out-of-fold training labels and probabilities here,
     never holdout test data, to avoid threshold selection leakage.
-
-    Args:
-        y_true: Ground-truth labels from training OOF.
-        y_proba: Out-of-fold predicted probabilities.
-        strategy: One of 'max_f1', 'max_fbeta', 'min_recall', or 'max_expected_profit'.
-        min_recall: Minimum recall target when strategy == 'min_recall'.
-        thresholds: Optional candidate grid; defaults to 0.05..0.95 step 0.01 (91 points).
-        beta: Beta weight for 'max_fbeta' (beta=2.0 emphasizes Recall over Precision).
-        value_tp: Expected retained value per saved churner for 'max_expected_profit'.
-        cost_contact: Outreach cost per flagged customer for 'max_expected_profit'.
-
-    Returns:
-        Selected probability threshold.
     """
     grid = DEFAULT_SEARCH_THRESHOLDS if thresholds is None else np.asarray(thresholds, dtype=float)
     tbl = threshold_table(
@@ -573,6 +593,7 @@ def find_optimal_threshold(
         y_proba,
         thresholds=grid,
         value_tp=value_tp,
+        save_rate=save_rate,
         cost_contact=cost_contact,
     )
 
@@ -634,7 +655,8 @@ def evaluate_nested_oof_thresholds(
     min_recall: float = 0.80,
     thresholds: np.ndarray | list[float] | None = None,
     beta: float = 2.0,
-    value_tp: float = 200.0,
+    value_tp: float = 300.0,
+    save_rate: float = 0.30,
     cost_contact: float = 25.0,
     n_splits: int = N_SPLITS,
     random_state: int = RANDOM_STATE,
@@ -666,6 +688,7 @@ def evaluate_nested_oof_thresholds(
             thresholds=thresholds,
             beta=beta,
             value_tp=value_tp,
+            save_rate=save_rate,
             cost_contact=cost_contact,
         )
         fold_thresholds.append(thr_k)
@@ -740,20 +763,39 @@ def bootstrap_metric_ci(
     rng = np.random.default_rng(random_state)
     point = compute_metrics(y_arr, proba_arr, threshold=threshold)
     tracked = ("pr_auc", "roc_auc", "brier_score", "precision", "recall", "f1", "f2")
-    samples: dict[str, list[float]] = {k: [] for k in tracked}
+    samples: dict[str, np.ndarray] = {k: np.empty(n_bootstrap, dtype=float) for k in tracked}
 
-    for _ in range(n_bootstrap):
-        b_pos = rng.choice(pos_idx, size=len(pos_idx), replace=True)
-        b_neg = rng.choice(neg_idx, size=len(neg_idx), replace=True)
+    n_pos = len(pos_idx)
+    n_neg = len(neg_idx)
+    for i in range(n_bootstrap):
+        b_pos = rng.choice(pos_idx, size=n_pos, replace=True)
+        b_neg = rng.choice(neg_idx, size=n_neg, replace=True)
         idx = np.concatenate([b_pos, b_neg])
-        m = compute_metrics(y_arr[idx], proba_arr[idx], threshold=threshold)
-        for k in tracked:
-            samples[k].append(float(m[k]))
+        yb = y_arr[idx]
+        pb = proba_arr[idx]
+
+        # Vectorized NumPy calculation avoids per-replicate sklearn overhead (~4x faster)
+        pred_pos = pb >= threshold
+        tp = float(np.sum(pred_pos[:n_pos]))
+        fp = float(np.sum(pred_pos[n_pos:]))
+        flagged = tp + fp
+        prec = (tp / flagged) if flagged > 0.0 else 0.0
+        rec = tp / n_pos
+        f1 = (2.0 * prec * rec / (prec + rec)) if (prec + rec) > 0.0 else 0.0
+        f2 = (5.0 * prec * rec / (4.0 * prec + rec)) if (4.0 * prec + rec) > 0.0 else 0.0
+
+        samples["pr_auc"][i] = average_precision_score(yb, pb)
+        samples["roc_auc"][i] = roc_auc_score(yb, pb)
+        samples["brier_score"][i] = float(np.mean((pb - yb) ** 2))
+        samples["precision"][i] = prec
+        samples["recall"][i] = rec
+        samples["f1"][i] = f1
+        samples["f2"][i] = f2
 
     alpha = (1.0 - ci) / 2.0
     rows = []
     for k in tracked:
-        arr = np.asarray(samples[k], dtype=float)
+        arr = samples[k]
         rows.append(
             {
                 "metric": k,
@@ -764,6 +806,27 @@ def bootstrap_metric_ci(
             }
         )
     return pd.DataFrame(rows)
+
+
+def holm_bonferroni_adjust(p_values: list[float] | np.ndarray) -> np.ndarray:
+    """Apply Holm-Bonferroni step-down multiple-testing adjustment to p-values.
+
+    Controls family-wise error rate across pairwise model comparisons.
+    """
+    p_arr = np.asarray(p_values, dtype=float)
+    m = len(p_arr)
+    if m == 0:
+        return np.array([], dtype=float)
+    order = np.argsort(p_arr)
+    adjusted_sorted = np.empty(m, dtype=float)
+    running_max = 0.0
+    for rank, idx in enumerate(order):
+        val = min(1.0, p_arr[idx] * (m - rank))
+        running_max = max(running_max, val)
+        adjusted_sorted[rank] = running_max
+    adjusted = np.empty(m, dtype=float)
+    adjusted[order] = adjusted_sorted
+    return adjusted
 
 
 def compare_models_statistical(
@@ -1074,7 +1137,8 @@ def evaluate_oof(
     threshold_strategy: str = "max_f1",
     min_recall: float = 0.80,
     beta: float = 2.0,
-    value_tp: float = 200.0,
+    value_tp: float = 300.0,
+    save_rate: float = 0.30,
     cost_contact: float = 25.0,
     thresholds: np.ndarray | list[float] | None = None,
     n_splits: int = N_SPLITS,
@@ -1102,7 +1166,12 @@ def evaluate_oof(
     display_grid = DEFAULT_DISPLAY_THRESHOLDS if thresholds is None else np.asarray(thresholds, dtype=float)
 
     thr_tbl_display = threshold_table(
-        y_train_arr, oof_proba, thresholds=display_grid, value_tp=value_tp, cost_contact=cost_contact
+        y_train_arr,
+        oof_proba,
+        thresholds=display_grid,
+        value_tp=value_tp,
+        save_rate=save_rate,
+        cost_contact=cost_contact,
     )
     thr_max_f1 = find_optimal_threshold(
         y_train_arr, oof_proba, strategy="max_f1", thresholds=search_grid
@@ -1123,6 +1192,7 @@ def evaluate_oof(
         strategy="max_expected_profit",
         thresholds=search_grid,
         value_tp=value_tp,
+        save_rate=save_rate,
         cost_contact=cost_contact,
     )
     optimal_thresholds = {
@@ -1166,6 +1236,7 @@ def evaluate_oof(
             min_recall=min_recall,
             beta=beta,
             value_tp=value_tp,
+            save_rate=save_rate,
             cost_contact=cost_contact,
             thresholds=search_grid,
             n_splits=n_splits,
@@ -1254,7 +1325,8 @@ def evaluate(
     threshold_strategy: str = "max_f1",
     min_recall: float = 0.80,
     beta: float = 2.0,
-    value_tp: float = 200.0,
+    value_tp: float = 300.0,
+    save_rate: float = 0.30,
     cost_contact: float = 25.0,
     thresholds: np.ndarray | list[float] | None = None,
     refit: bool = True,
@@ -1282,6 +1354,7 @@ def evaluate(
         min_recall=min_recall,
         beta=beta,
         value_tp=value_tp,
+        save_rate=save_rate,
         cost_contact=cost_contact,
         thresholds=thresholds,
         n_splits=n_splits,
@@ -1359,7 +1432,12 @@ def evaluate(
         "threshold_table_oof": oof_result["threshold_table_oof"],
         # Diagnostic only — never use test thresholds to retune!
         "threshold_table_test_diagnostic": threshold_table(
-            y_test_arr, test_proba, thresholds=display_grid, value_tp=value_tp, cost_contact=cost_contact
+            y_test_arr,
+            test_proba,
+            thresholds=display_grid,
+            value_tp=value_tp,
+            save_rate=save_rate,
+            cost_contact=cost_contact,
         ),
         "metrics_rows": metrics_rows,
         "error_df": error_df,
@@ -1378,7 +1456,8 @@ def evaluate_models(
     threshold_strategy: str = "max_f1",
     min_recall: float = 0.80,
     beta: float = 2.0,
-    value_tp: float = 200.0,
+    value_tp: float = 300.0,
+    save_rate: float = 0.30,
     cost_contact: float = 25.0,
     thresholds: np.ndarray | list[float] | None = None,
     refit: bool = True,
@@ -1405,6 +1484,7 @@ def evaluate_models(
                 min_recall=min_recall,
                 beta=beta,
                 value_tp=value_tp,
+                save_rate=save_rate,
                 cost_contact=cost_contact,
                 thresholds=thresholds,
                 n_splits=n_splits,
@@ -1423,6 +1503,7 @@ def evaluate_models(
                 min_recall=min_recall,
                 beta=beta,
                 value_tp=value_tp,
+                save_rate=save_rate,
                 cost_contact=cost_contact,
                 thresholds=thresholds,
                 refit=refit,
@@ -1763,9 +1844,11 @@ def plot_subgroup_metrics(
         s=45,
         label="Actual Churn Rate (%)",
     )
-    for bar, val, n_cust in zip(bars, vals, work["n_customers"]):
+    for bar, val, cr, n_cust in zip(bars, vals, churn_rates, work["n_customers"]):
+        # Place label cleanly to the right of both the Recall bar and the red Churn Rate dot
+        label_x = max(val, cr) + 2.2
         ax.text(
-            val + 1.2,
+            label_x,
             bar.get_y() + bar.get_height() / 2,
             f"{val:.1f}% (n={int(n_cust)})",
             va="center",
@@ -1777,7 +1860,8 @@ def plot_subgroup_metrics(
     ax.set_xlabel("Percentage (%)")
     ax.set_ylabel("Customer Subgroup")
     ax.set_title(title)
-    ax.set_xlim(0, min(120.0, max(vals.max(), churn_rates.max()) + 24.0) if len(work) else 100.0)
+    max_x = max(float(np.maximum(vals, churn_rates).max()), 1.0) if len(work) else 100.0
+    ax.set_xlim(0, max(108.0, max_x + 26.0))
     ax.grid(axis="x", alpha=0.25)
     ax.legend(loc="lower right")
     fig.tight_layout()

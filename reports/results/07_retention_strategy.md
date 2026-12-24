@@ -1,17 +1,32 @@
 # Đề xuất Chiến lược Giữ chân Khách hàng theo Phân nhóm Nguy cơ (Gói K — Bản Chính Thức)
 
-**Mô hình nguồn:** `xgboost` · **Tập đánh giá:** Holdout Test (`data/processed/test.csv`, n = 1409, 374 ca churn) · **Phương pháp phân tầng:** `threshold`  
+**Mô hình nguồn:** `xgboost` (chọn theo 5-Fold CV PR-AUC trên `train.csv`) · **Tập đánh giá:** Holdout Test (`data/processed/test.csv`, n = 1409, 374 ca churn) · **Phương pháp phân tầng:** `threshold`  
 > Lưu ý: SHAP giải thích mức đóng góp của từng đặc trưng vào dự đoán của mô hình, không chứng minh quan hệ nhân quả.
 
 ## 1. Bảng chân dung 3 nhóm nguy cơ (Holdout Test)
 
-| Nhóm rủi ro | Số KH | Tỷ trọng KH | Tỷ lệ churn thực tế | Tỷ trọng churn bắt được | Doanh thu tháng mất vì churn ($) | Tenure TB (tháng) | Cước tháng TB ($) | % Month-to-month | % Fiber optic | % Electronic check |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Low** | 892 | 63.3% | 10.1% | 24.1% | 6,121.40 | 42.4 | 56.89 | 31.1% | 25.2% | 16.5% |
-| **Medium** | 317 | 22.5% | 44.8% | 38.0% | 10,421.25 | 20.9 | 73.66 | 95.6% | 66.9% | 59.0% |
-| **High** | 200 | 14.2% | 71.0% | 38.0% | 11,259.05 | 6.4 | 78.15 | 100.0% | 83.0% | 77.0% |
+Kiểm định Chi-square tính độc lập giữa phân tầng rủi ro và Churn thực tế: **χ² = 380.74** (`df = 2`, `p = 2.11e-83`) — khẳng định sự phân tách 3 tầng nguy cơ có ý nghĩa thống kê rất mạnh.
 
-## 2. Kế hoạch hành động theo từng nhóm
+| Nhóm rủi ro | Số KH | Tỷ trọng KH | Tỷ lệ churn thực tế | Tỷ trọng churn bắt được | Tổn thất kỳ vọng/tháng (USD) | Doanh thu mất thực tế (USD) | Tenure TB (tháng) | Cước tháng TB (USD) | % Month-to-month | % Fiber optic | % Electronic check |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Low** | 892 | 63.3% | 10.1% | 24.1% | 5,546.26 | 6,121.40 | 42.4 | 56.89 | 31.1% | 25.2% | 16.5% |
+| **Medium** | 317 | 22.5% | 44.8% | 38.0% | 10,511.80 | 10,421.25 | 20.9 | 73.66 | 95.6% | 66.9% | 59.0% |
+| **High** | 200 | 14.2% | 71.0% | 38.0% | 11,299.58 | 11,259.05 | 6.4 | 78.15 | 100.0% | 83.0% | 77.0% |
+
+## 2. Ma trận ưu tiên 2 chiều: Rủi ro × Giá trị khách hàng (Risk × Value)
+
+Phân tách nhóm giá trị theo trung vị `MonthlyCharges` (**69.75 USD/tháng**) và xếp hạng theo **tổn thất kỳ vọng trên mỗi khách hàng** (`P(Churn) × MonthlyCharges`) để tối ưu phân bổ ngân sách CSKH:
+
+| Nhóm rủi ro | Tầng giá trị | Số KH | Tỷ trọng KH | Tỷ lệ churn thực tế | Cước tháng TB (USD) | Tổn thất kỳ vọng/KH (USD) | Tổng tổn thất kỳ vọng/tháng (USD) | Tỷ trọng tổn thất kỳ vọng |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **High** | High Value | 159 | 11.3% | 74.8% | 86.41 | 62.83 | 9,989.29 | 36.5% |
+| **Medium** | High Value | 208 | 14.8% | 45.7% | 90.04 | 40.86 | 8,498.63 | 31.1% |
+| **High** | Standard Value | 41 | 2.9% | 56.1% | 46.14 | 31.96 | 1,310.29 | 4.8% |
+| **Medium** | Standard Value | 109 | 7.7% | 43.1% | 42.40 | 18.47 | 2,013.18 | 7.4% |
+| **Low** | High Value | 339 | 24.1% | 13.9% | 91.69 | 10.85 | 3,676.46 | 13.4% |
+| **Low** | Standard Value | 553 | 39.2% | 7.8% | 35.55 | 3.38 | 1,869.80 | 6.8% |
+
+## 3. Kế hoạch hành động theo từng nhóm
 
 ### Nhóm Low Risk — P3 — Duy trì & tối ưu chi phí chăm sóc
 - **Quy mô & rủi ro:** 892 khách hàng (63.3% tập test), tỷ lệ churn thực tế **10.1%** (chiếm **24.1%** tổng số ca churn).
